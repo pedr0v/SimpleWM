@@ -24,7 +24,7 @@ final class SpaceTargetRulesTests: XCTestCase {
     }
 
     func testMissingSpaceGoesToTheSpare() {
-        for n in 4...9 {
+        for n in 4...cap {
             XCTAssertEqual(SpaceTargetRules.target(n: n, count: 3, createAllowed: true, maxCount: cap), .spare, "n = \(n)")
         }
     }
@@ -32,9 +32,15 @@ final class SpaceTargetRulesTests: XCTestCase {
     func testRefusals() {
         XCTAssertEqual(SpaceTargetRules.target(n: 0, count: 3, createAllowed: true, maxCount: cap), .unavailable(.invalidNumber))
         XCTAssertEqual(SpaceTargetRules.target(n: 4, count: 3, createAllowed: false, maxCount: cap), .unavailable(.creationOff))
-        XCTAssertEqual(SpaceTargetRules.target(n: 10, count: 3, createAllowed: true, maxCount: cap), .unavailable(.aboveCap))
+        XCTAssertEqual(SpaceTargetRules.target(n: cap + 1, count: 3, createAllowed: true, maxCount: cap), .unavailable(.aboveCap))
         // N above the cap still reaches an existing Space.
-        XCTAssertEqual(SpaceTargetRules.target(n: 10, count: 12, createAllowed: true, maxCount: cap), .existing(index: 9))
+        XCTAssertEqual(SpaceTargetRules.target(n: cap + 1, count: cap + 2, createAllowed: true, maxCount: cap), .existing(index: cap))
+    }
+
+    /// macOS allows 16 desktops on one display.
+    func testCapIsTheMacOSLimit() {
+        XCTAssertEqual(cap, 16)
+        XCTAssertEqual(SpaceTargetRules.target(n: 16, count: 16, createAllowed: true, maxCount: cap), .existing(index: 15))
     }
 
     // MARK: - Spare

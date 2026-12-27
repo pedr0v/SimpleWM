@@ -3,8 +3,11 @@
 SimpleWM is a macOS menu-bar helper. It gives i3-style keys to the native
 macOS Spaces.
 
-- `Option+1..9` switches the focused display to its Nth native Space.
-- `Option+Shift+1..9` moves the focused window to Space N of its display.
+- `Option+1..9` and `Option+0` switch the focused display to its native
+  Space 1 to 10.
+- `Option+Shift+1..9` and `Option+Shift+0` move the focused window to Space
+  1 to 10 of its display.
+- The config file can bind keys for Spaces 11 to 16.
 - When Space N does not exist, the app creates desktops until it does.
 - The app tiles the windows of each normal Space in an i3-style split tree.
 - Floating windows stay floating. Settings panels, dialogs, and windows
@@ -99,7 +102,9 @@ bundle (`.build/debug/SimpleWM`) has no update item.
 | Chord | Command | Action |
 |-------|---------|--------|
 | `alt-1` ... `alt-9` | `space N` | Switch to native Space N of the focused display. |
+| `alt-0` | `space 10` | Switch to native Space 10 of the focused display. |
 | `alt-shift-1` ... `alt-shift-9` | `move-to-space N` | Move the focused window to Space N. |
+| `alt-shift-0` | `move-to-space 10` | Move the focused window to Space 10. |
 | `alt-tab` | `back-and-forth` | Switch to the previous Space of the focused display, as in i3. |
 | `alt-h` / `alt-j` / `alt-k` / `alt-l` | `focus left/down/up/right` | Move focus. At the edge, focus goes to the next display. |
 | `alt-shift-h/j/k/l` | `move left/down/up/right` | Move the window in the tree. At the edge, the window goes to the next display. |
@@ -131,9 +136,10 @@ have windows:
   because desktop 4 is empty.
 - `alt-1` goes back to desktop 1.
 
-A workspace appears on demand, as in i3. A key for N above 9 does nothing
-when Space N does not exist. Set `createMissingSpaces` to `false` to turn
-this off. Then a key for a missing Space does nothing.
+A workspace appears on demand, as in i3. A command accepts N from 1 to 16,
+the most desktops that macOS allows on one display. Set
+`createMissingSpaces` to `false` to turn this off. Then a key for a missing
+Space does nothing.
 
 The app also removes a desktop that has no window, about 1.5 s later
 (`removeEmptySpaces`, on by default on macOS 27 and later). The first desktop, the current
@@ -194,7 +200,8 @@ Keys:
   - Commands: `focus D`, `move D`, `space N`, `move-to-space N`,
     `fullscreen`, `toggle-split`, `split horizontal|vertical`, `balance`,
     `resize X`, `toggle-float`, `focus-monitor D`, `move-to-monitor D`,
-    `back-and-forth` (alias `space back`).
+    `back-and-forth` (alias `space back`). `N` is 1 to 16.
+  - Desktops 11 to 16 have no default keys. See "Keys for desktops 10 to 16".
 - `createMissingSpaces`: when `true` (default), `space N` and
   `move-to-space N` with a missing Space N go to the spare desktop at the
   end of the display: the empty last desktop, or one new desktop. When
@@ -219,6 +226,29 @@ Keys:
 
 A missing key keeps its default value. A file with an error keeps the last
 good config, and the app logs the error. A bad binding is logged and skipped.
+
+### Keys for desktops 10 to 16
+
+A new config file has `alt-0` and `alt-shift-0` for desktop 10. The app does
+not change an existing file. Add the lines that you want to `bindings`, then
+click "Reload Config":
+
+```json
+"alt-0" : "space 10",
+"alt-shift-0" : "move-to-space 10",
+"ctrl-alt-1" : "space 11",
+"ctrl-alt-2" : "space 12",
+"ctrl-alt-3" : "space 13",
+"ctrl-alt-4" : "space 14",
+"ctrl-alt-5" : "space 15",
+"ctrl-alt-6" : "space 16",
+"ctrl-alt-shift-1" : "move-to-space 11",
+"ctrl-alt-shift-2" : "move-to-space 12",
+"ctrl-alt-shift-3" : "move-to-space 13",
+"ctrl-alt-shift-4" : "move-to-space 14",
+"ctrl-alt-shift-5" : "move-to-space 15",
+"ctrl-alt-shift-6" : "move-to-space 16"
+```
 
 ## Known limitations
 
@@ -298,7 +328,7 @@ SIMPLEWM_DRY_RUN=1 .build/debug/SimpleWM
   - "Last Space switch, creation, or move failed": read the log. Turn on "Switch to
     Desktop N" shortcuts to enable the `Ctrl+N` fallback.
 - **`space N` does not create a Space.** Check that `createMissingSpaces` is
-  not `false`, that Accessibility is granted, and that N is at most 9. When
+  not `false`, that Accessibility is granted, and that N is at most 16. When
   the last desktop has no window, the app uses it and creates nothing: this
   is the normal behavior. Read the log of the `spaces` category: it names
   the step that failed (the Mission Control tree did not appear, no add
