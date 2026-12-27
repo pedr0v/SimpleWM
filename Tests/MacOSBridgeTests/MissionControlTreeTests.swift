@@ -139,10 +139,38 @@ final class MissionControlTreeTests: XCTestCase {
     func testSingleDesktopHasNoRemoveAction() throws {
         let root = try XCTUnwrap(MissionControlTree.root(inApplication: Self.windowManagerOpen))
         let list = try XCTUnwrap(MissionControlTree.spacesList(in: root, cgID: 4, sharedSpaces: false))
-        guard case .noRemoveAction(let node) = MissionControlTree.thumbnail(in: list, index: 0, spaceCount: 1) else {
+        guard case .missingAction(let node) = MissionControlTree.thumbnail(in: list, index: 0, spaceCount: 1) else {
             return XCTFail("Expected no remove action.")
         }
         XCTAssertEqual(node.name, "Desktop 6")
+    }
+
+    /// The creator presses the new thumbnail to show its Space.
+    func testThumbnailWithAnotherAction() {
+        let list = Node(name: "list", children: [
+            Node(name: "Desktop 1", actionNames: ["AXPress"]),
+            Node(name: "Desktop 2"),
+        ])
+        guard case .found(let node) = MissionControlTree.thumbnail(in: list, index: 0, spaceCount: 2, action: "AXPress") else {
+            return XCTFail("Expected a thumbnail.")
+        }
+        XCTAssertEqual(node.name, "Desktop 1")
+        guard case .missingAction = MissionControlTree.thumbnail(in: list, index: 1, spaceCount: 2, action: "AXPress") else {
+            return XCTFail("Expected a missing action.")
+        }
+    }
+
+    // MARK: - Swipe block after a close
+
+    func testSwipesWaitAfterAClose() {
+        let now = Date()
+        let block = TimeInterval(MissionControl.swipeBlockMs) / 1000
+        XCTAssertEqual(MissionControl.swipeBlockLeft(lastClose: nil, now: now), 0)
+        XCTAssertEqual(MissionControl.swipeBlockLeft(lastClose: now, now: now), block, accuracy: 0.001)
+        XCTAssertEqual(MissionControl.swipeBlockLeft(lastClose: now.addingTimeInterval(-0.5), now: now), block - 0.5, accuracy: 0.001)
+        XCTAssertEqual(MissionControl.swipeBlockLeft(lastClose: now.addingTimeInterval(-block - 0.01), now: now), 0)
+        // The clock moved back.
+        XCTAssertEqual(MissionControl.swipeBlockLeft(lastClose: now.addingTimeInterval(60), now: now), 0)
     }
 
     // MARK: - Close rules

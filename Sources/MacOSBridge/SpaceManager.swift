@@ -44,14 +44,27 @@ public struct DisplaySnapshot: Equatable, Sendable {
     public var userSpaces: [SpaceInfo] { spaces.filter(\.isUser) }
 }
 
+/// Result of one `SpaceSwitchStrategy.switchTo` call.
+public enum SpaceSwitchAttempt: Equatable, Sendable {
+    /// The display shows the target. The strategy verified it.
+    case verified
+    /// The strategy could not switch. The manager tries the next strategy.
+    case failed
+    /// The user swiped on the trackpad, or a newer request arrived. No
+    /// strategy may continue.
+    case interrupted
+}
+
 /// Strategy that switches the current Space of one display.
 @MainActor
 public protocol SpaceSwitchStrategy: AnyObject {
     var name: String { get }
     /// Returns true when the strategy can run now (symbols present, shortcuts enabled).
     func isAvailable() -> Bool
-    /// Switches `display` to `target`. Returns true after verification.
-    func switchTo(_ target: SpaceID, on display: DisplaySnapshot) async -> Bool
+    /// Switches `display` to `target` and verifies the result. `isLatest`
+    /// is false when a newer request replaced this request.
+    func switchTo(_ target: SpaceID, on display: DisplaySnapshot,
+                  isLatest: () -> Bool) async -> SpaceSwitchAttempt
 }
 
 /// Strategy that moves one window to another Space.
@@ -74,8 +87,11 @@ public enum SpaceSwitchOutcome: Equatable, Sendable {
     case alreadyCurrent
     /// N is less than 1 or greater than the user-Space count. Nothing ran.
     case outOfRange
-    /// A newer request replaced this request before it ran.
+    /// A newer request replaced this request.
     case superseded
+    /// The user swiped on the trackpad during the switch. The display stays
+    /// on the Space that the user chose. This is not a failure.
+    case interrupted
     /// No strategy is available or no strategy verified.
     case failed
 }
@@ -463,7 +479,7 @@ public final class SpaceManager {
         switchBusy = true
         defer { switchBusy = false }
 
-        let outcome = await performSwitch(userSpace: n, on: display)
+        let outcome = await performSwitch(userSpace: n, on: display, ticket: ticket)
         lastSwitchOutcome = outcome
         log.debug("Switch to Space \(n) on \(display.id.uuid, privacy: .public): \(String(describing: outcome), privacy: .public)")
         switch outcome {
@@ -472,7 +488,7 @@ public final class SpaceManager {
             return true
         case .alreadyCurrent:
             return true
-        case .outOfRange, .superseded, .failed:
+        case .outOfRange, .superseded, .interrupted, .failed:
             return false
         }
     }
@@ -509,8 +525,15 @@ public final class SpaceManager {
     /// open for a moment. A second request that waits for the lock sees the
     /// Space of the first request as an empty last Space and reuses it.
     ///
+    /// With `showTicket`, a created Space also becomes current while Mission
+    /// Control is still open, but only while that ticket is the latest. The
+    /// caller still runs `switchTo(userSpace:on:ticket:)`: it does nothing
+    /// when the Space is current, and it switches when this step failed or
+    /// when the call reused the spare.
+    ///
     /// Returns nil when the creation fails or when the display is full.
-    public func spareSpace(on display: DisplaySnapshot, creator: SpaceCreator) async -> SpareSpace? {
+    public func spareSpace(on display: DisplaySnapshot, creator: SpaceCreator,
+                           showTicket: Int? = nil) async -> SpareSpace? {
         // Wait for a running switch or creation. A stuck flag cannot block forever.
         let waitUntil = Date().addingTimeInterval(8)
         while switchBusy, Date() < waitUntil {
@@ -536,7 +559,8 @@ public final class SpaceManager {
         case .create:
             break
         }
-        guard let id = await creator.createSpace(on: fresh) else {
+        let show = { showTicket.map(self.switchTickets.isLatest) ?? false }
+        guard let id = await creator.createSpace(on: fresh, show: show) else {
             log.error("Spare Space: creation failed on \(fresh.id.uuid, privacy: .public).")
             return nil
         }
@@ -549,7 +573,7 @@ public final class SpaceManager {
         return SpareSpace(display: next, index: index, id: id, created: true)
     }
 
-    private func performSwitch(userSpace n: Int, on display: DisplaySnapshot) async -> SpaceSwitchOutcome {
+    private func performSwitch(userSpace n: Int, on display: DisplaySnapshot, ticket: Int) async -> SpaceSwitchOutcome {
         // Read a fresh snapshot: the caller's snapshot can be old.
         let fresh = displays().first { $0.id == display.id } ?? display
         let all = fresh.spaces
@@ -562,12 +586,17 @@ public final class SpaceManager {
 
         let ordered = orderedSwitchStrategies()
         for strategy in ordered where strategy.isAvailable() {
-            if await strategy.switchTo(target, on: fresh) {
+            switch await strategy.switchTo(target, on: fresh, isLatest: { self.switchTickets.isLatest(ticket) }) {
+            case .verified:
                 if cachedSwitchStrategy != strategy.name {
                     log.info("Space switch strategy: \(strategy.name, privacy: .public)")
                 }
                 cachedSwitchStrategy = strategy.name
                 return .switched(strategy: strategy.name)
+            case .interrupted:
+                return switchTickets.isLatest(ticket) ? .interrupted : .superseded
+            case .failed:
+                break
             }
             log.warning("Space switch strategy \(strategy.name, privacy: .public) failed for \(target.description, privacy: .public)")
             // Stop when the display reached the target late.
@@ -655,6 +684,9 @@ public final class SpaceManager {
 /// A burst of swipes reports every hop as the current Space. Round 2 starts
 /// only after the display stops: not animating, and the same Space for three
 /// polls 100 ms apart. So round 2 never adds swipes on top of queued hops.
+///
+/// Round 2 does not run when the user swiped on the trackpad during round 1,
+/// or when a newer request arrived. See `SwipeRules.afterMiss`.
 @MainActor
 public final class GestureSwitch: SpaceSwitchStrategy {
     public let name = "gesture"
@@ -707,8 +739,14 @@ public final class GestureSwitch: SpaceSwitchStrategy {
         return display.frame.contains(x: Double(point.x), y: Double(point.y))
     }
 
-    public func switchTo(_ target: SpaceID, on display: DisplaySnapshot) async -> Bool {
-        guard isAvailable() else { return false }
+    public func switchTo(_ target: SpaceID, on display: DisplaySnapshot,
+                         isLatest: () -> Bool) async -> SpaceSwitchAttempt {
+        guard isAvailable() else { return .failed }
+        // The Dock drops swipes for a moment after Mission Control closes.
+        // A trackpad swipe in that moment is newer than this request.
+        let countBeforeWait = HardwareSwipe.count()
+        await MissionControl.waitUntilSwipesWork()
+        guard isLatest(), HardwareSwipe.count() == countBeforeWait else { return .interrupted }
 
         // Warp only when the cursor is on another display.
         var restorePoint: CGPoint?
@@ -737,13 +775,13 @@ public final class GestureSwitch: SpaceSwitchStrategy {
             // yabai refuses to switch while the display animates. Wait instead.
             await SpaceReader.waitWhileAnimating(display.id, timeoutMs: 600)
             let spaces = SpaceReader.spaces(ofDisplay: display.id)?.map(\.id) ?? display.spaces.map(\.id)
-            guard let current = SpaceReader.currentSpace(of: display.id) else { return false }
-            if current == target { return true }
+            guard let current = SpaceReader.currentSpace(of: display.id) else { return .failed }
+            if current == target { return .verified }
             guard let targetIndex = spaces.firstIndex(of: target),
                   let currentIndex = spaces.firstIndex(of: current)
             else {
                 log.warning("Gesture: Space \(target.description, privacy: .public) or \(current.description, privacy: .public) not in list")
-                return false
+                return .failed
             }
             let delta = targetIndex - currentIndex
             let forward = delta > 0
@@ -760,25 +798,33 @@ public final class GestureSwitch: SpaceSwitchStrategy {
                 warpIfNeeded()
             }
             // A sequence that cannot be built fails the strategy at once.
-            guard postSwipes(steps: steps, sign: sign * directionFactor, at: display) else { return false }
+            let hardwareCount = HardwareSwipe.count()
+            guard postSwipes(steps: steps, sign: sign * directionFactor, at: display) else { return .failed }
 
             if await SpaceReader.waitForCurrentSpace(target, on: display.id,
                                                      timeoutMs: Self.verifyTimeoutMs(steps: steps)) {
-                return true
+                return .verified
             }
             // The burst can still run. Wait until the display stops. Then read.
             let settled = await SpaceReader.waitForStableSpace(on: display.id, target: target)
-            if settled == target { return true }
+            if settled == target { return .verified }
 
-            guard let after = settled, let afterIndex = spaces.firstIndex(of: after) else { return false }
+            guard let after = settled, let afterIndex = spaces.firstIndex(of: after) else { return .failed }
             lastRoundMoved = afterIndex != currentIndex
-            // Learn the swipe direction when the display moved the wrong way.
-            if lastRoundMoved, (afterIndex - currentIndex > 0) != (delta > 0) {
-                directionFactor = -directionFactor
-                log.notice("Gesture: swipe direction flipped (round \(round))")
+            let userSwiped = HardwareSwipe.count() != hardwareCount
+            switch SwipeRules.afterMiss(start: currentIndex, after: afterIndex, target: targetIndex,
+                                        userSwiped: userSwiped, superseded: !isLatest()) {
+            case .stop:
+                log.info("Gesture: stopped after round \(round). Trackpad swipe: \(userSwiped, privacy: .public).")
+                return .interrupted
+            case .retry(let flipDirection):
+                if flipDirection {
+                    directionFactor = -directionFactor
+                    log.notice("Gesture: swipe direction flipped (round \(round))")
+                }
             }
         }
-        return false
+        return .failed
     }
 
     /// Posts `steps` swipes to the session event tap.
@@ -890,24 +936,26 @@ public final class ControlKeySwitch: SpaceSwitchStrategy {
         return (1...Self.maxDesktop).contains { Self.shortcut(desktop: $0, in: table) != nil }
     }
 
-    public func switchTo(_ target: SpaceID, on display: DisplaySnapshot) async -> Bool {
+    public func switchTo(_ target: SpaceID, on display: DisplaySnapshot,
+                         isLatest: () -> Bool) async -> SpaceSwitchAttempt {
+        guard isLatest() else { return .interrupted }
         guard let n = Self.desktopNumber(of: target) else {
             log.warning("Ctrl-N: Space \(target.description, privacy: .public) has no desktop number")
-            return false
+            return .failed
         }
         guard let key = Self.shortcut(desktop: n, in: Self.readHotKeys()) else {
             log.info("Ctrl-N: shortcut for Desktop \(n) is disabled")
-            return false
+            return .failed
         }
         let src = CGEventSource(stateID: .hidSystemState)
         guard let down = CGEvent(keyboardEventSource: src, virtualKey: key.keyCode, keyDown: true),
               let up = CGEvent(keyboardEventSource: src, virtualKey: key.keyCode, keyDown: false)
-        else { return false }
+        else { return .failed }
         down.flags = key.flags
         up.flags = key.flags
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
-        return await SpaceReader.waitForCurrentSpace(target, on: display.id, timeoutMs: 600)
+        return await SpaceReader.waitForCurrentSpace(target, on: display.id, timeoutMs: 600) ? .verified : .failed
     }
 
     /// Global 1-based index of `target` among user Spaces of all displays.
