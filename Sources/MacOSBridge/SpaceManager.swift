@@ -479,7 +479,7 @@ public final class SpaceManager {
 
     /// Most Spaces per display. `spareSpace` does not create a Space on a
     /// display that has this count. It matches the largest N of `space N`.
-    public static let maxSpaceCount = 9
+    public static let maxSpaceCount = Command.maxSpaceNumber
 
     /// Spare desktop at the end of a display, from `spareSpace(on:creator:)`.
     public struct SpareSpace: Equatable, Sendable {
@@ -865,7 +865,7 @@ public final class GestureSwitch: SpaceSwitchStrategy {
 }
 
 /// Posts Ctrl+N as a CGEvent. Runs only when "Switch to Desktop N" is enabled
-/// in `com.apple.symbolichotkeys` (IDs 118...126). Mission Control may count
+/// in `com.apple.symbolichotkeys` (IDs 118...133). Mission Control may count
 /// fullscreen Spaces, so the strategy verifies the result.
 ///
 /// N is the global index of the target among user Spaces of all displays, in
@@ -887,7 +887,7 @@ public final class ControlKeySwitch: SpaceSwitchStrategy {
         let sl = SkyLight.shared
         guard sl.copyManagedDisplaySpaces != nil, sl.managedDisplayGetCurrentSpace != nil else { return false }
         let table = Self.readHotKeys()
-        return (1...9).contains { Self.shortcut(desktop: $0, in: table) != nil }
+        return (1...Self.maxDesktop).contains { Self.shortcut(desktop: $0, in: table) != nil }
     }
 
     public func switchTo(_ target: SpaceID, on display: DisplaySnapshot) async -> Bool {

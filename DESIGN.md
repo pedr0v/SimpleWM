@@ -1,7 +1,8 @@
 # SimpleWM design
 
 SimpleWM is a macOS menu-bar helper. It switches real macOS Spaces with
-Option+1..9 and tiles windows on the current Space like i3. It keeps SIP on.
+Option+1..9 and Option+0. It tiles windows on the current Space like i3. It
+keeps SIP on.
 It uses Accessibility, Carbon hotkeys, and private SkyLight functions loaded
 with `dlsym`.
 
@@ -119,7 +120,7 @@ Verification polls `SLSManagedDisplayGetCurrentSpace` every 30 ms. The wait is
    location at the target display. The Dock can ignore it, so a round that
    moves nothing makes the next round warp the cursor.
 2. `ControlKeySwitch`: post Ctrl+N. Runs only when "Switch to Desktop N" is
-   enabled (`com.apple.symbolichotkeys` IDs 118..126). Verify.
+   enabled (`com.apple.symbolichotkeys` IDs 118..133). Verify.
 3. Failure: log and show `sWM!` in the menu bar.
 
 ## Missing Space N
@@ -130,9 +131,9 @@ gives the target:
 
 - N is at most the count: Space N.
 - N is greater than the count, `createMissingSpaces` is true, and N is at
-  most 9 (`SpaceManager.maxSpaceCount`): the spare desktop.
+  most 16 (`SpaceManager.maxSpaceCount`, the macOS limit for one display): the spare desktop.
 - Else nothing. The log tells the reason (`createMissingSpaces` is off, or N
-  is above 9).
+  is above 16).
 
 `SpaceManager.spareSpace(on:creator:)` gives the spare desktop. It holds the
 switch lock and reads the display again. Then
@@ -141,7 +142,7 @@ switch lock and reads the display again. Then
 - The last Space is a desktop (type 0) with no window: use it. It can be
   the current Space. Then `space N` does nothing.
 - Else: create one desktop at the end with `SpaceCreator`.
-- The display has 9 Spaces and the last one has a window: nothing.
+- The display has 16 Spaces and the last one has a window: nothing.
 
 N does not set the count of new Spaces. Examples on a display with 3 Spaces,
 each with a window:
@@ -372,7 +373,9 @@ on `windowDestroyed`.
 | Chord            | Command            |
 |------------------|--------------------|
 | alt-1..9         | space N            |
+| alt-0            | space 10           |
 | alt-shift-1..9   | move-to-space N    |
+| alt-shift-0      | move-to-space 10   |
 | alt-h/j/k/l      | focus left/down/up/right |
 | alt-shift-h/j/k/l| move left/down/up/right  |
 | alt-f            | fullscreen (zoom)  |

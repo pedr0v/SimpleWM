@@ -57,6 +57,10 @@ public struct Config: Codable, Equatable {
             b["alt-\(n)"] = "space \(n)"
             b["alt-shift-\(n)"] = "move-to-space \(n)"
         }
+        // The key 0 comes after 9 on the keyboard. Desktops 11 to 16 have no
+        // default keys. The README shows bindings for them.
+        b["alt-0"] = "space 10"
+        b["alt-shift-0"] = "move-to-space 10"
         return b
     }()
 

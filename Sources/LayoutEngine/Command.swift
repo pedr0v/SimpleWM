@@ -5,9 +5,9 @@ import Foundation
 /// Text forms (one per case):
 /// - `focus left|down|up|right`
 /// - `move left|down|up|right`
-/// - `space N` (N in 1...9)
+/// - `space N` (N in 1...16)
 /// - `back-and-forth` or `space back` (previous Space of the focused display)
-/// - `move-to-space N` (N in 1...9)
+/// - `move-to-space N` (N in 1...16)
 /// - `fullscreen` (zoom inside the tree, not native fullscreen)
 /// - `toggle-split` (flip the parent orientation of the focused window)
 /// - `split horizontal|vertical` (wrap the focused window in a new container)
@@ -32,6 +32,15 @@ public enum Command: Equatable, Sendable {
     /// Switches the focused display to its previous Space.
     case backAndForth
 
+    /// Largest N of `space N` and `move-to-space N`. macOS allows at most 16
+    /// desktops on one display.
+    public static let maxSpaceNumber = 16
+
+    /// Parses N of a Space command. Returns nil outside 1...`maxSpaceNumber`.
+    private static func spaceNumber(_ text: String) -> Int? {
+        Int(text).flatMap { (1...maxSpaceNumber).contains($0) ? $0 : nil }
+    }
+
     /// Parses the text form. Returns nil for unknown text. Parsing is case-insensitive.
     public static func parse(_ text: String) -> Command? {
         let parts = text.lowercased().split(separator: " ").map(String.init)
@@ -45,9 +54,9 @@ public enum Command: Equatable, Sendable {
         case ("back-and-forth", nil), ("space", "back"):
             return .backAndForth
         case ("space", let n?):
-            return Int(n).flatMap { (1...9).contains($0) ? .gotoSpace($0) : nil }
+            return spaceNumber(n).map(Command.gotoSpace)
         case ("move-to-space", let n?):
-            return Int(n).flatMap { (1...9).contains($0) ? .moveToSpace($0) : nil }
+            return spaceNumber(n).map(Command.moveToSpace)
         case ("fullscreen", nil), ("zoom", nil):
             return .toggleFullscreen
         case ("toggle-split", nil):
