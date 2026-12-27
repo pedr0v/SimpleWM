@@ -112,25 +112,27 @@ enum MissionControlTree {
         return nil
     }
 
-    /// Result of `thumbnail(in:index:spaceCount:)`.
+    /// Result of `thumbnail(in:index:spaceCount:action:)`.
     enum ThumbnailLookup<N> {
         case found(N)
         /// The list and SkyLight do not agree on the count of Spaces. An
         /// index is then not safe.
         case countMismatch(listCount: Int)
-        /// The thumbnail has no `AXRemoveDesktop` action.
-        case noRemoveAction(N)
+        /// The thumbnail does not have the action.
+        case missingAction(N)
     }
 
     /// Thumbnail of the Space at `index` in a list of `spaceCount` Spaces.
-    /// The list must have exactly `spaceCount` children.
-    static func thumbnail<N: AXTreeNode>(in list: N, index: Int, spaceCount: Int) -> ThumbnailLookup<N> {
+    /// The list must have exactly `spaceCount` children, and the thumbnail
+    /// must have `action`.
+    static func thumbnail<N: AXTreeNode>(in list: N, index: Int, spaceCount: Int,
+                                         action: String = removeAction) -> ThumbnailLookup<N> {
         let children = list.children
         guard children.count == spaceCount, index >= 0, index < children.count else {
             return .countMismatch(listCount: children.count)
         }
         let thumbnail = children[index]
-        guard thumbnail.actionNames.contains(removeAction) else { return .noRemoveAction(thumbnail) }
+        guard thumbnail.actionNames.contains(action) else { return .missingAction(thumbnail) }
         return .found(thumbnail)
     }
 }
@@ -166,6 +168,10 @@ public enum MissionControl {
     static let toggleCapMs = 2000
     /// Pause after the close, so the animation ends before a Space switch.
     static let settleMs = 300
+    /// Time after a close in which the Dock drops Dock swipes. On macOS 27.2
+    /// the WindowServer log shows the gesture target again 1.0 to 1.3 s
+    /// after the close.
+    nonisolated static let swipeBlockMs = 1300
     /// Timeout of one Accessibility request to a host, in seconds. The main
     /// thread waits at most this long for one request.
     static let axMessagingTimeout: Float = 0.5
@@ -178,6 +184,27 @@ public enum MissionControl {
 
     /// Host that showed the tree last. The probe asks it first.
     private static var lastHost: MissionControlHost?
+
+    /// Time of the last close by a session. See `waitUntilSwipesWork()`.
+    static var lastClose: Date?
+
+    /// Waits until the Dock accepts Dock swipes after a session closed
+    /// Mission Control. Returns at once when no session closed it recently.
+    static func waitUntilSwipesWork() async {
+        let left = swipeBlockLeft(lastClose: lastClose, now: Date())
+        guard left > 0 else { return }
+        log.debug("Swipe waits \(Int(left * 1000), privacy: .public) ms after a Mission Control close.")
+        try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
+    }
+
+    /// Seconds until the Dock accepts swipes, or 0.
+    nonisolated static func swipeBlockLeft(lastClose: Date?, now: Date) -> TimeInterval {
+        guard let lastClose else { return 0 }
+        let block = TimeInterval(swipeBlockMs) / 1000
+        let age = now.timeIntervalSince(lastClose)
+        // A negative age means that the clock changed. Do not wait then.
+        return age >= 0 && age < block ? block - age : 0
+    }
 
     /// True when Mission Control shows its tree now.
     public static func isOpen() -> Bool {
@@ -404,6 +431,8 @@ final class MissionControlSession {
     func close() async {
         let action = Self.closeAction(toggled: toggled, treeSeen: treeSeen,
                                       treeVisible: MissionControl.root() != nil)
+        // Every end of a session that opened Mission Control blocks swipes for a moment.
+        if toggled { MissionControl.lastClose = Date() }
         toggled = false
         switch action {
         case .none:
@@ -430,7 +459,8 @@ final class MissionControlSession {
         }
     }
 
-    private func waitUntilClosed(capMs: Int) async -> Bool {
+    /// Waits until the tree is gone. Returns false after `capMs`.
+    func waitUntilClosed(capMs: Int) async -> Bool {
         let gone: Bool? = await MissionControl.poll(everyMs: MissionControl.axPollMs, capMs: capMs,
                                                     budget: MissionControl.Deadline(ms: capMs)) {
             MissionControl.root() == nil ? true : nil

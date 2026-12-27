@@ -115,6 +115,15 @@ Verification polls `SLSManagedDisplayGetCurrentSpace` every 30 ms. The wait is
    animating, same Space for three polls 100 ms apart). Only then recompute
    steps and start round 2 (at most two rounds). A burst of swipes reports
    each hop as the current Space, so round 2 never reads a hop in the middle.
+   `SwipeRules.afterMiss` decides about round 2. A trackpad swipe or a newer
+   request during round 1 stops the switch with the outcome `interrupted` or
+   `superseded`. Then the app posts nothing, keeps `directionFactor`, tries no
+   other strategy, and shows no warning. `HardwareSwipe` counts trackpad
+   swipes: CGEvent type 30 in the HID system state. That state does not
+   count the swipes that the app posts to the session tap.
+   The Dock drops swipes for 1.0 to 1.3 s after Mission Control closes
+   (macOS 27.2, WindowServer log). `GestureSwitch` waits until 1.3 s after
+   the last close by a session.
    Restore cursor. With `warpCursor` false, the legacy form points the event
    location at the target display. The Dock can ignore it, so a round that
    moves nothing makes the next round warp the cursor.
@@ -235,14 +244,15 @@ and the remover. Every path calls `close()`, the failure paths too.
   - The tree never appeared: toggle once more and pause 500 ms. Each toggle
     flips Mission Control, so two toggles restore the state before `open`.
     This path closes Mission Control in an unknown tree layout.
-- After `close()`, wait 300 ms and until the display does not animate, so
-  a Space switch does not start inside the close animation.
+- After `close()`, wait 300 ms and until the display does not animate.
+  `close()` also stores its time. `GestureSwitch` reads it, because the Dock
+  drops swipes for longer than the close animation.
 
 The Accessibility timeout for one request to a host is 0.5 s.
 
 ## Create Space
 
-Steps of `SpaceCreator.createSpace(on:)`. Waits 3 to 6 share a budget of 3 s.
+Steps of `SpaceCreator.createSpace(on:)`. Waits 3 to 7 share a budget of 3 s.
 
 1. Check Accessibility trust and read the Space list of the display.
 2. Open a `MissionControlSession`.
@@ -254,9 +264,14 @@ Steps of `SpaceCreator.createSpace(on:)`. Waits 3 to 6 share a budget of 3 s.
 6. Poll `SLSCopyManagedDisplaySpaces` every 50 ms (2 s cap) until the display
    lists a new type-0 Space. On macOS 27.2 it appears about 60 ms after the
    press, at the end of `Spaces[]`.
-7. Close the session.
+7. For `space N`, while the ticket of the key press is the latest: send
+   `AXPress` to the thumbnail of the new Space and wait until the Space is
+   current (1 s cap). Mission Control closes itself. When this step fails,
+   the controller switches with swipes.
+8. Close the session. When Mission Control is closed already, do nothing.
 
-The current Space of the display and the frontmost window do not change.
+Without step 7 (`move-to-space N`, or a Mission Control that the user
+opened) the current Space of the display and the frontmost window do not change.
 One creation takes about 450 to 550 ms on macOS 27.2. A timeout or an AX
 error returns nil and logs the reason in the `spaces` category.
 
@@ -265,8 +280,8 @@ error returns nil and logs the reason in the `spaces` category.
 `removeEmptySpaces` is true by default on macOS 27 and later
 (`SpaceRemover.systemSupportsRemoval`). The controller schedules a pass
 1.5 s after the last refresh. The pass waits while a mouse button is down,
-while a Space transition runs, while the remover runs, and while Mission
-Control is open.
+while a Space transition runs, while the remover runs, while Mission
+Control is open, and until 3 s after the last trackpad swipe.
 
 `SpaceTargetRules.removableEmptySpaces(spaces:current:isEmpty:)` picks the
 candidates of a display. The first Space, the current Space, the last

@@ -201,7 +201,8 @@ Keys:
   `false`, a key for a missing Space does nothing.
 - `removeEmptySpaces`: when `true`, the app removes an empty desktop that
   is not the first, the current, or the last one of its display. Removal
-  opens Mission Control for a moment. The default is `true` on macOS 27
+  opens Mission Control for a moment. The app waits until you did not swipe
+  on the trackpad for 3 s. The default is `true` on macOS 27
   and later. On macOS 26 the default is `false`, because the Dock there
   has no action to remove a desktop. Set it to `false` to keep every
   desktop.
@@ -234,7 +235,10 @@ good config, and the app logs the error. A bad binding is logged and skipped.
 - Creating a Space opens Mission Control for about half a second. macOS has
   no public API for this. The app presses the "+" button of Mission Control
   through Accessibility. It needs the Accessibility grant. The new Space
-  goes at the end of the list. The current Space and the focus stay.
+  goes at the end of the list. For `space N` the app then presses the
+  thumbnail of the new Space. For `move-to-space N` the current Space stays.
+- A trackpad swipe wins over a key. When you swipe while the app switches
+  Spaces, the app does not try again, and the display stays where you left it.
 - The app finds Mission Control in the Dock (macOS 26 and earlier) or in
   WindowManager (macOS 27). A macOS update can change the Mission Control
   layout again. Then creation and removal fail, the app closes Mission

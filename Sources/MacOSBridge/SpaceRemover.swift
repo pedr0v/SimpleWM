@@ -143,7 +143,7 @@ public final class SpaceRemover {
             switch lookup {
             case .found(let node)?:
                 thumbnail = node
-            case .noRemoveAction(let node)?:
+            case .missingAction(let node)?:
                 log.error("Remove Space: the thumbnail has no \(MissionControlTree.removeAction, privacy: .public) action.")
                 log.error("Remove Space: thumbnail tree:\n\(AXTree.dump(node.element, maxDepth: 3), privacy: .public)")
                 result.failed = true

@@ -85,6 +85,9 @@ public final class WMController {
     /// stops cleanup until a restart.
     private var cleanupFailures = 0
     static let cleanupMaxFailures = 3
+    /// Seconds without a trackpad swipe before a cleanup pass. A pass opens
+    /// Mission Control, and that breaks a swipe of the user.
+    static let cleanupSwipeQuiet: TimeInterval = 3
     private var timer: Timer?
     /// AX windows from the last refresh, by ID.
     private var windowCache: [WindowID: AXWindow] = [:]
@@ -383,8 +386,8 @@ public final class WMController {
     ///
     /// The pass runs `cleanupDelayMs` after the last request. It runs only
     /// when the config allows it, the Accessibility grant exists, no mouse
-    /// button is down, no Space transition runs, and Mission Control is
-    /// closed. One spare empty desktop stays on each display. See
+    /// button is down, no Space transition runs, the user did not swipe in
+    /// the last `cleanupSwipeQuiet` seconds, and Mission Control is closed. One spare empty desktop stays on each display. See
     /// `SpaceManager.emptySpaceCandidates(on:)` for the rules.
     private func scheduleSpaceCleanup() {
         guard enabled, config.removeEmptySpaces, !dryRun,
@@ -402,7 +405,7 @@ public final class WMController {
         guard enabled, config.removeEmptySpaces, Permissions.isAccessibilityTrusted(),
               spaceRemover.isAvailable() else { return }
         if NSEvent.pressedMouseButtons != 0 || spaceTransitionRunning() || spaceRemover.busy
-            || MissionControl.isOpen() {
+            || HardwareSwipe.secondsSinceLast() < Self.cleanupSwipeQuiet || MissionControl.isOpen() {
             scheduleSpaceCleanup()
             return
         }
@@ -770,7 +773,7 @@ public final class WMController {
             let ticket = spaceManager.reserveSwitch()
             Task { [weak self] in
                 guard let self,
-                      let spare = await self.spareSpace(on: d, what: "space \(n)") else { return }
+                      let spare = await self.spareSpace(on: d, what: "space \(n)", showTicket: ticket) else { return }
                 let ok = await self.spaceManager.switchTo(userSpace: spare.index + 1, on: spare.display, ticket: ticket)
                 self.recordSpaceSwitch(ok, what: "space \(n)")
                 self.scheduleRefresh()
@@ -810,9 +813,10 @@ public final class WMController {
     /// Gives the spare desktop at the end of `d`: the empty last Space, or
     /// one new desktop. Returns nil after a failure. A failure sets the menu
     /// bar warning. A success does not touch the warning: only the later
-    /// switch or move does.
-    private func spareSpace(on d: DisplaySnapshot, what: String) async -> SpaceManager.SpareSpace? {
-        guard let spare = await spaceManager.spareSpace(on: d, creator: spaceCreator) else {
+    /// switch or move does. With `showTicket`, a new desktop also becomes
+    /// current. See `SpaceManager.spareSpace(on:creator:showTicket:)`.
+    private func spareSpace(on d: DisplaySnapshot, what: String, showTicket: Int? = nil) async -> SpaceManager.SpareSpace? {
+        guard let spare = await spaceManager.spareSpace(on: d, creator: spaceCreator, showTicket: showTicket) else {
             recordSwitch(false, what: what, reason: "The app could not create a Space.")
             return nil
         }
@@ -893,7 +897,10 @@ public final class WMController {
                 let switched = await self.spaceManager.switchTo(userSpace: position, on: display, ticket: followTicket)
                 self.recordSpaceSwitch(switched, what: "space \(position)")
                 if switched { w.focus() }
-            } else if self.tilingActive, let next = self.state.trees[from]?.focused {
+            } else if self.tilingActive, self.spaceManager.currentSpace(of: d.id) == from.space,
+                      let next = self.state.trees[from]?.focused {
+                // Only while the display still shows the old Space. A focus
+                // on a hidden window makes macOS switch back to its Space.
                 self.windowCache[next]?.focus()
             }
             self.scheduleRefresh()
@@ -901,11 +908,12 @@ public final class WMController {
     }
 
     /// Records a Space switch result. Only the outcome `.failed` counts as a failure.
-    /// A superseded request or an out-of-range N changes nothing.
+    /// A superseded request, a trackpad swipe of the user, or an
+    /// out-of-range N changes nothing.
     private func recordSpaceSwitch(_ ok: Bool, what: String) {
         if ok { recordSwitch(true, what: what); return }
         switch spaceManager.lastSwitchOutcome {
-        case .superseded?, .outOfRange?, .alreadyCurrent?:
+        case .superseded?, .interrupted?, .outOfRange?, .alreadyCurrent?:
             log.debug("\(what, privacy: .public): no switch (\(String(describing: self.spaceManager.lastSwitchOutcome), privacy: .public)).")
         default:
             recordSwitch(false, what: what)
